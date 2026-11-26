@@ -36,13 +36,17 @@ class ReactionChoiceTests(unittest.TestCase):
         self.assertEqual(reaction_quota(True, 5, 1), 1)
         self.assertEqual(reaction_quota(False, 5, 2), 1)
 
-    def test_media_album_counts_as_one_post_with_caption(self):
+    def test_media_album_uses_reaction_carrier_instead_of_caption(self):
         messages = [SimpleNamespace(id=72, grouped_id=None, message="new"),
                     SimpleNamespace(id=70, grouped_id=99, message=""),
                     SimpleNamespace(id=69, grouped_id=99, message=""),
                     SimpleNamespace(id=62, grouped_id=99, message="caption"),
                     SimpleNamespace(id=61, grouped_id=None, message="")]
         self.assertEqual([m.id for m in distinct_posts(messages)], [72, 62, 61])
+        messages = [SimpleNamespace(id=213, grouped_id=100, message="caption", reactions=None),
+                    SimpleNamespace(id=212, grouped_id=100, message="", reactions=SimpleNamespace(
+                        results=[SimpleNamespace(count=80)]))]
+        self.assertEqual([m.id for m in distinct_posts(messages)], [212])
 
 
 class StoreTests(unittest.TestCase):

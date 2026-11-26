@@ -272,8 +272,24 @@ def distinct_posts(messages):
     for message in messages:
         key = ("album", message.grouped_id) if message.grouped_id else ("message", message.id)
         groups.setdefault(key, []).append(message)
-    return [next((m for m in group if m.message), min(group, key=lambda m: m.id))
-            for group in groups.values()]
+    return [reaction_message(group) for group in groups.values()]
+
+
+def reaction_message(messages):
+    """The first album item carries reactions, even when a later item has the caption."""
+    return max(messages, key=lambda m: (
+        sum(x.count for x in m.reactions.results) if getattr(m, "reactions", None) else 0,
+        -m.id))
+
+
+async def resolve_reaction_message(client, peer, message):
+    if not message.grouped_id:
+        return message
+    nearby = await client.get_messages(peer, ids=list(range(max(1, message.id - 10), message.id + 11)))
+    siblings = [m for m in nearby if isinstance(m, types.Message) and m.grouped_id == message.grouped_id]
+    if not siblings:
+        raise RuntimeError(f"album {message.grouped_id} has no readable reaction message")
+    return reaction_message(siblings)
 
 
 async def check_or_join(client, invite_hash, do_join):
@@ -414,7 +430,8 @@ class Service:
                     messages.append(m)
             posts = distinct_posts(messages)
             for m in posts:
-                self.store.queue(m.id)
+                canonical = await resolve_reaction_message(client, peer, m)
+                self.store.queue(canonical.id)
             if messages:
                 self.store.set_meta("last_seen", max(m.id for m in messages))
             return len(posts)
@@ -446,6 +463,7 @@ class Service:
                 if not isinstance(msg, types.Message):
                     self.store.delivery(post_id, row["name"], "skipped", error="post unavailable")
                     continue
+                msg = await resolve_reaction_message(client, peer, msg)
                 visible = sum(x.count for x in msg.reactions.results) if msg.reactions else 0
                 remaining = target - visible if target is not None else None
                 if remaining is not None and remaining <= 0:
@@ -461,7 +479,7 @@ class Service:
                 target_count = max(target_count, len(existing))
                 selected = choose_reactions(options, msg, max_unique, target_count)
                 if len(existing) < target_count:
-                    await client(functions.messages.SendReactionRequest(peer=peer, msg_id=post_id, reaction=selected))
+                    await client(functions.messages.SendReactionRequest(peer=peer, msg_id=msg.id, reaction=selected))
                 result = ",".join(str(reaction_key(x)[1]) for x in selected)
                 self.store.delivery(post_id, row["name"], "done", result)
                 log.info("Reacted %s post %s: %s", row["title"], post_id, result)
